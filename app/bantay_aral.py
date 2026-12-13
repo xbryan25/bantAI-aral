@@ -11,6 +11,7 @@ Run:   python app/bantay_aral.py --source 0                 (webcam)
        python app/bantay_aral.py --calibrate                (pick PITCH_DOWN_DEG)
 Nothing is saved except the optional --log CSV. Press q to quit.
 """
+
 import argparse
 import csv
 import math
@@ -32,43 +33,83 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 
 # ---------------- Settings (all the numbers in one place) ----------------
-ROOT = Path(__file__).resolve().parent.parent            # final-project/
+ROOT = Path(__file__).resolve().parent.parent  # final-project/
 EYE_WEIGHTS = ROOT / "runs/eye_state/eye_model.pt"
 PHONE_WEIGHTS = ROOT / "runs/phone_detection/train/weights/best.pt"
 FACE_TASK = Path(__file__).resolve().parent / "face_landmarker.task"
-FACE_TASK_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/"
-                 "face_landmarker/float16/1/face_landmarker.task")
+FACE_TASK_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+    "face_landmarker/float16/1/face_landmarker.task"
+)
 
-P_CLOSED_THRESHOLD = 0.5     # eye counts as closed if p_closed > this
-EYE_CLOSED_SECONDS = 2.0     # eyes closed this long -> "Wake up!"
-PITCH_DOWN_DEG = 20.0        # head pitch above this = writing posture (set it with --calibrate)
+P_CLOSED_THRESHOLD = 0.5  # eye counts as closed if p_closed > this
+EYE_CLOSED_SECONDS = 2.0  # eyes closed this long -> "Wake up!"
+PITCH_DOWN_DEG = (
+    22.0  # head pitch above this = writing posture (set it with --calibrate)
+)
 
-PHONE_EVERY_N_FRAMES = 3     # run YOLO on every 3rd frame (CPU is slow)
-PHONE_IMGSZ = 320            # YOLO input size (faster than 640, almost the same mAP)
-PHONE_CONF = 0.25            # minimum YOLO confidence
-PHONE_MAX_AREA = 0.5         # ignore boxes bigger than 50% of the frame (they were nonsense)
-PHONE_WINDOW_SECONDS = 3.0   # sliding window length
-PHONE_RATIO = 0.6            # phone found in >= 60% of checks in the window -> alarm
-PHONE_MIN_CHECKS = 3         # need at least this many checks before judging the window
+PHONE_EVERY_N_FRAMES = 3  # run YOLO on every 3rd frame (CPU is slow)
+PHONE_IMGSZ = 320  # YOLO input size (faster than 640, almost the same mAP)
+PHONE_CONF = 0.45  # minimum YOLO confidence
+PHONE_MAX_AREA = 0.5  # ignore boxes bigger than 50% of the frame (they were nonsense)
+PHONE_WINDOW_SECONDS = 3.0  # sliding window length
+PHONE_RATIO = 0.6  # phone found in >= 60% of checks in the window -> alarm
+PHONE_MIN_CHECKS = 3  # need at least this many checks before judging the window
 
-COOLDOWN_SECONDS = 5.0       # same alarm can't repeat sooner than this
-BANNER_SECONDS = 3.0         # how long the red banner stays on screen
+COOLDOWN_SECONDS = 5.0  # same alarm can't repeat sooner than this
+BANNER_SECONDS = 3.0  # how long the red banner stays on screen
 
 MESSAGES = {"phone": "Put your phone away!", "eyes": "Wake up!"}
 
 # ---------------- Eye model preprocessing (must match the training notebook) ----------------
-EYE_LANDMARKS = {   # MediaPipe Face Mesh indices around each eye
-    "right": [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
-    "left":  [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398],
+EYE_LANDMARKS = {  # MediaPipe Face Mesh indices around each eye
+    "right": [
+        33,
+        7,
+        163,
+        144,
+        145,
+        153,
+        154,
+        155,
+        133,
+        173,
+        157,
+        158,
+        159,
+        160,
+        161,
+        246,
+    ],
+    "left": [
+        362,
+        382,
+        381,
+        380,
+        374,
+        373,
+        390,
+        249,
+        263,
+        466,
+        388,
+        387,
+        386,
+        385,
+        384,
+        398,
+    ],
 }
-CROP_SCALE = 1.6    # crop side = eye width x this
+CROP_SCALE = 1.6  # crop side = eye width x this
 
-eval_tf = transforms.Compose([
-    transforms.Grayscale(num_output_channels=3),
-    transforms.Resize((96, 96)),
-    transforms.ToTensor(),
-    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-])
+eval_tf = transforms.Compose(
+    [
+        transforms.Grayscale(num_output_channels=3),
+        transforms.Resize((96, 96)),
+        transforms.ToTensor(),
+        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+    ]
+)
 
 
 def crop_eyes(rgb, landmarks, scale=CROP_SCALE):
@@ -82,7 +123,12 @@ def crop_eyes(rgb, landmarks, scale=CROP_SCALE):
         ys = np.array([landmarks[i].y for i in idx]) * h
         cx, cy = xs.mean(), ys.mean()
         side = (xs.max() - xs.min()) * scale
-        box = (int(cx - side / 2), int(cy - side / 2), int(cx + side / 2), int(cy + side / 2))
+        box = (
+            int(cx - side / 2),
+            int(cy - side / 2),
+            int(cx + side / 2),
+            int(cy + side / 2),
+        )
         crops.append(gray.crop(box))
     return crops
 
@@ -115,8 +161,11 @@ try:
     import winsound
 
     def play_alarm():
-        winsound.PlaySound("SystemHand", winsound.SND_ALIAS | winsound.SND_ASYNC)  # ASYNC = don't wait
-except ImportError:      # not Windows
+        winsound.PlaySound(
+            "SystemHand", winsound.SND_ALIAS | winsound.SND_ASYNC
+        )  # ASYNC = don't wait
+except ImportError:  # not Windows
+
     def play_alarm():
         print("\a", end="", flush=True)
 
@@ -138,11 +187,11 @@ def load_face_landmarker():
         urllib.request.urlretrieve(FACE_TASK_URL, FACE_TASK)
     options = vision.FaceLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(FACE_TASK)),
-        running_mode=vision.RunningMode.VIDEO,          # video mode: tracks the face between frames
+        running_mode=vision.RunningMode.VIDEO,  # video mode: tracks the face between frames
         num_faces=1,
         min_face_detection_confidence=0.3,
         min_face_presence_confidence=0.3,
-        output_facial_transformation_matrixes=True,     # needed for head pitch
+        output_facial_transformation_matrixes=True,  # needed for head pitch
     )
     return vision.FaceLandmarker.create_from_options(options)
 
@@ -164,11 +213,18 @@ def draw_banner(img, text):
 def main():
     # Command-line options
     ap = argparse.ArgumentParser(description="BantAI-Aral study-focus monitor")
-    ap.add_argument("--source", default="0", help="webcam index (0) or a video file path")
+    ap.add_argument(
+        "--source", default="0", help="webcam index (0) or a video file path"
+    )
     ap.add_argument("--log", help="CSV file to write one row per alarm")
-    ap.add_argument("--calibrate", action="store_true", help="show head pitch big, no alarms")
-    ap.add_argument("--phone-model", default=str(PHONE_WEIGHTS),
-                    help="YOLO weights (e.g. yolov8n.pt for the pretrained COCO model)")
+    ap.add_argument(
+        "--calibrate", action="store_true", help="show head pitch big, no alarms"
+    )
+    ap.add_argument(
+        "--phone-model",
+        default=str(PHONE_WEIGHTS),
+        help="YOLO weights (e.g. yolov8n.pt for the pretrained COCO model)",
+    )
     args = ap.parse_args()
 
     # Load the three models
@@ -176,7 +232,9 @@ def main():
     landmarker = load_face_landmarker()
     phone_model = YOLO(args.phone_model)
     # Our model has one class "phone"; pretrained COCO calls it "cell phone" (class 67)
-    phone_classes = [i for i, n in phone_model.names.items() if n in ("phone", "cell phone")]
+    phone_classes = [
+        i for i, n in phone_model.names.items() if n in ("phone", "cell phone")
+    ]
 
     # Open webcam or video file
     is_webcam = args.source.isdigit()
@@ -193,9 +251,9 @@ def main():
         log.writerow(["wall_time", "video_time_s", "type"])
 
     # State that carries over between frames
-    closed_since = None                     # time the eyes first looked closed (None = open)
-    phone_window = deque()                  # (time, phone_found) for recent YOLO checks
-    phone_boxes = []                        # last YOLO boxes, drawn on every frame
+    closed_since = None  # time the eyes first looked closed (None = open)
+    phone_window = deque()  # (time, phone_found) for recent YOLO checks
+    phone_boxes = []  # last YOLO boxes, drawn on every frame
     last_alarm = {"phone": -1e9, "eyes": -1e9}
     banner_text, banner_until = "", -1.0
     frame_idx, fps = 0, 0.0
@@ -204,15 +262,18 @@ def main():
     while True:
         ok, frame = cap.read()
         if not ok:
-            break                           # end of video or camera error
+            break  # end of video or camera error
         # "now" = video time for files (so logs match the recording), real time for the webcam
         now = (time.monotonic() - t_start) if is_webcam else frame_idx / video_fps
         h, w = frame.shape[:2]
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)          # OpenCV gives BGR, models want RGB
+        rgb = cv2.cvtColor(
+            frame, cv2.COLOR_BGR2RGB
+        )  # OpenCV gives BGR, models want RGB
 
         # --- Face landmarks + head pitch ---
         result = landmarker.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(now * 1000))
+            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(now * 1000)
+        )
         face_found = bool(result.face_landmarks)
         pitch = p_closed = None
         if face_found:
@@ -220,8 +281,10 @@ def main():
             # --- Eye state: crop both eyes, classify them in one batch ---
             crops = crop_eyes(rgb, result.face_landmarks[0])
             with torch.no_grad():
-                probs = torch.softmax(eye_model(torch.stack([eval_tf(c) for c in crops])), dim=1)
-            p_closed = probs[:, 0].tolist()                   # [right eye, left eye]
+                probs = torch.softmax(
+                    eye_model(torch.stack([eval_tf(c) for c in crops])), dim=1
+                )
+            p_closed = probs[:, 0].tolist()  # [right eye, left eye]
         # Writing posture if the head is tilted down past the calibrated angle
         writing = pitch is not None and pitch > PITCH_DOWN_DEG
 
@@ -235,25 +298,49 @@ def main():
         # --- Phone detection on every Nth frame, results go into the sliding window ---
         if frame_idx % PHONE_EVERY_N_FRAMES == 0:
             # predict() returns one Results per image; next(iter(...)) takes the first (only) one
-            det = next(iter(phone_model.predict(frame, imgsz=PHONE_IMGSZ, conf=PHONE_CONF,
-                                                classes=phone_classes, verbose=False)))
+            det = next(
+                iter(
+                    phone_model.predict(
+                        frame,
+                        imgsz=PHONE_IMGSZ,
+                        conf=PHONE_CONF,
+                        classes=phone_classes,
+                        verbose=False,
+                    )
+                )
+            )
             # a detection model always fills .boxes (this also tells the editor the types)
             assert isinstance(det, Results) and det.boxes is not None
-            phone_boxes = [b for b in det.boxes.xyxy.tolist()
-                           if (b[2] - b[0]) * (b[3] - b[1]) <= PHONE_MAX_AREA * w * h]
+            phone_boxes = [
+                b + [c]
+                for b, c in zip(det.boxes.xyxy.tolist(), det.boxes.conf.tolist())
+                if (b[2] - b[0]) * (b[3] - b[1]) <= PHONE_MAX_AREA * w * h
+            ]
             phone_window.append((now, bool(phone_boxes)))
 
         # --- Fire alarms (not in calibrate mode), with a cooldown per alarm type ---
-        due = {"eyes": eyes_alarm_due(closed_since, now),
-               "phone": phone_alarm_due(phone_window, now)}
+        due = {
+            "eyes": eyes_alarm_due(closed_since, now),
+            "phone": phone_alarm_due(phone_window, now),
+        }
         for kind, is_due in due.items():
-            if is_due and not args.calibrate and now - last_alarm[kind] >= COOLDOWN_SECONDS:
+            if (
+                is_due
+                and not args.calibrate
+                and now - last_alarm[kind] >= COOLDOWN_SECONDS
+            ):
                 last_alarm[kind] = now
                 banner_text, banner_until = MESSAGES[kind], now + BANNER_SECONDS
                 play_alarm()
                 print(f"[{now:7.1f}s] ALARM: {MESSAGES[kind]}")
                 if log:
-                    log.writerow([datetime.now().isoformat(timespec="seconds"), f"{now:.2f}", kind])
+                    log.writerow(
+                        [
+                            datetime.now().isoformat(timespec="seconds"),
+                            f"{now:.2f}",
+                            kind,
+                        ]
+                    )
 
         # --- FPS (smoothed so the number doesn't jump around) ---
         t_now = time.monotonic()
@@ -262,12 +349,32 @@ def main():
         t_prev = t_now
 
         # --- Overlay ---
-        for x1, y1, x2, y2 in phone_boxes:
-            cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 165, 255), 2)
+        for x1, y1, x2, y2, c in phone_boxes:
+            cv2.rectangle(
+                frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 165, 255), 2
+            )
+            cv2.putText(
+                frame,
+                f"phone {c:.2f}",
+                (int(x1), max(15, int(y1) - 5)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 165, 255),
+                2,
+            )
         if args.calibrate:
-            put(frame, f"pitch: {pitch:+.1f} deg" if pitch is not None else "pitch: no face",
-                h // 2, (0, 255, 255), 1.5)
-            put(frame, f"PITCH_DOWN_DEG = {PITCH_DOWN_DEG}  (writing if pitch is above)", h // 2 + 40)
+            put(
+                frame,
+                f"pitch: {pitch:+.1f} deg" if pitch is not None else "pitch: no face",
+                h // 2,
+                (0, 255, 255),
+                1.5,
+            )
+            put(
+                frame,
+                f"PITCH_DOWN_DEG = {PITCH_DOWN_DEG}  (writing if pitch is above)",
+                h // 2 + 40,
+            )
         eye_text = f"{p_closed[0]:.2f} / {p_closed[1]:.2f}" if p_closed else "no face"
         pitch_text = f"{pitch:+.1f}" if pitch is not None else "-"
         if writing:
@@ -292,7 +399,9 @@ def main():
 
     # --- Clean up and report FPS for the write-up ---
     elapsed = time.monotonic() - t_start
-    print(f"Processed {frame_idx} frames in {elapsed:.1f} s -> average FPS {frame_idx / max(elapsed, 1e-6):.1f}")
+    print(
+        f"Processed {frame_idx} frames in {elapsed:.1f} s -> average FPS {frame_idx / max(elapsed, 1e-6):.1f}"
+    )
     cap.release()
     cv2.destroyAllWindows()
     landmarker.close()
