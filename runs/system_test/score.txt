@@ -1,0 +1,2 @@
+phone: alarms 3 (correct 2, false 1) | events 4 (detected 1, missed 3) | precision 0.67  recall 0.25
+eyes : alarms 3 (correct 3, false 0) | events 3 (detected 3, missed 0) | precision 1.00  recall 1.00
