@@ -60,6 +60,8 @@ COOLDOWN_SECONDS = 5.0  # same alarm can't repeat sooner than this
 BANNER_SECONDS = 3.0  # how long the red banner stays on screen
 
 MESSAGES = {"phone": "Put your phone away!", "eyes": "Wake up!"}
+# Custom alarm sounds (WAV only: winsound can't play MP3). Missing file -> Windows system sound.
+SOUNDS = {k: Path(__file__).resolve().parent / "sounds" / f"{k}.wav" for k in MESSAGES}
 
 # ---------------- Eye model preprocessing (must match the training notebook) ----------------
 EYE_LANDMARKS = {  # MediaPipe Face Mesh indices around each eye
@@ -160,13 +162,16 @@ def head_pitch_deg(matrix):
 try:
     import winsound
 
-    def play_alarm():
-        winsound.PlaySound(
-            "SystemHand", winsound.SND_ALIAS | winsound.SND_ASYNC
-        )  # ASYNC = don't wait
+    def play_alarm(kind):
+        if SOUNDS[kind].exists():  # custom WAV for this alarm type
+            winsound.PlaySound(
+                str(SOUNDS[kind]), winsound.SND_FILENAME | winsound.SND_ASYNC
+            )  # ASYNC = don't wait
+        else:
+            winsound.PlaySound("SystemHand", winsound.SND_ALIAS | winsound.SND_ASYNC)
 except ImportError:  # not Windows
 
-    def play_alarm():
+    def play_alarm(kind):
         print("\a", end="", flush=True)
 
 
@@ -331,7 +336,7 @@ def main():
             ):
                 last_alarm[kind] = now
                 banner_text, banner_until = MESSAGES[kind], now + BANNER_SECONDS
-                play_alarm()
+                play_alarm(kind)
                 print(f"[{now:7.1f}s] ALARM: {MESSAGES[kind]}")
                 if log:
                     log.writerow(
